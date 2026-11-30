@@ -4,11 +4,15 @@
 // The free stream (https://realtime.gtfs.de/realtime-free.pb) carries
 // TripUpdates + ServiceAlerts. Important quirks found in production:
 //   * trip descriptors have NO route_id / agency_id — only tripId/startDate;
-//   * stopId is numeric (matches static stops.txt stop_id);
-//   * delays are per stopTimeUpdate as `delay` (seconds) + `time` (epoch).
+//   * stopId is a compact agency-local id (matches stops.txt stop_id);
+//   * delays come ONLY as `delay` (seconds) per stopTimeUpdate: measured
+//     501539/501539 events carry `time = 0`, i.e. the feed publishes no
+//     absolute times at all — so scheduled/expected timestamps and any
+//     time-window filtering are impossible here (only `delayMin` is factual).
 
 import pkg from 'gtfs-realtime-bindings';
 import {TtlCache} from '../cache.js';
+import {defaultUserAgent} from '../version.js';
 
 const {transit_realtime} = pkg;
 
@@ -17,10 +21,15 @@ const DEFAULT_FEED_TTL_MS = 12 * 1000; // stream updates every 10s
 
 const cache = new TtlCache();
 
+// Distinct agent from the index downloader so the upstream can tell apart
+// "reading the stream" from "building the static index".
+const FEED_UA = process.env.DB_USER_AGENT
+	|| defaultUserAgent.replace('dsw21-mcp/', 'dsw21-mcp-gtfs-rt/');
+
 const fetchFeed = async (url) => {
 	const res = await fetch(url, {
 		signal: AbortSignal.timeout(60_000),
-		headers: {'user-agent': process.env.DB_USER_AGENT || 'dsw21-mcp-gtfs-rt (+https://github.com/sashok53011/dsw21-mcp)'},
+		headers: {'user-agent': FEED_UA},
 	});
 	if (!res.ok) throw new Error(`GTFS-RT feed HTTP ${res.status}`);
 	const buf = Buffer.from(await res.arrayBuffer());
@@ -35,15 +44,13 @@ const loadFeed = (url = DEFAULT_FEED_URL, ttlMs = DEFAULT_FEED_TTL_MS) => {
 const SCH_REL = transit_realtime.TripDescriptor.ScheduleRelationship;
 const STU_REL = transit_realtime.TripUpdate.StopTimeUpdate.ScheduleRelationship;
 
-const ts = (e) => (e && Number(e.time)) || null;
 const delaySec = (e) => (e && e.delay !== undefined && e.delay !== null) ? Number(e.delay) : null;
 
 // Extract a compact delay record for one stopTimeUpdate.
 const stuToRecord = (stu, trip, tripMeta) => {
 	const cancelled = stu.scheduleRelationship === STU_REL.SKIPPED
 		|| trip.scheduleRelationship === SCH_REL.CANCELED;
-	const schedArr = ts(stu.arrival);
-	const schedDep = ts(stu.departure);
+	// Only `delay` is populated upstream; `time` is always 0 (see header).
 	const arrDelay = delaySec(stu.arrival);
 	const depDelay = delaySec(stu.departure);
 	const delay = (arrDelay !== null) ? arrDelay : depDelay;
@@ -53,8 +60,6 @@ const stuToRecord = (stu, trip, tripMeta) => {
 		line: tripMeta?.line || null,
 		routeId: tripMeta?.routeId || null,
 		headsign: tripMeta?.headsign || trip.headsign || null,
-		scheduledEpoch: schedArr ?? schedDep,
-		expectedEpoch: (schedArr ?? schedDep) !== null ? (schedArr ?? schedDep) + (delay || 0) : null,
 		delayMin: delay !== null ? Math.round(delay / 60) : null,
 		cancelled,
 		noData: stu.scheduleRelationship === STU_REL.NO_DATA,
@@ -69,9 +74,7 @@ const queryDelays = async ({
 	index,
 	stopId = null,
 	stopIds = null,
-	windowMinutes = null,
 	minDelayMinutes = 0,
-	nowEpoch = Math.floor(Date.now() / 1000),
 } = {}) => {
 	const feed = await loadFeed(feedUrl);
 	// A station is often modelled as a parent stop plus per-platform child
@@ -99,17 +102,10 @@ const queryDelays = async ({
 		for (const stu of (tu.stopTimeUpdate || [])) {
 			if (stopSet && !stopSet.has(String(stu.stopId))) continue;
 			const rec = stuToRecord(stu, tu.trip, meta);
-			if (rec.scheduledEpoch !== null) {
-				if (windowMinutes !== null) {
-					const diff = rec.scheduledEpoch - nowEpoch;
-					if (diff < -60 || diff > windowMinutes * 60) continue;
-				}
-			}
-			if (minDelayMinutes > 0) {
-				if (rec.delayMin === null || rec.delayMin < minDelayMinutes) continue;
-			}
-			// Keep only interesting rows: delayed, cancelled or (when no filter)
-			// everything within the window.
+			if (minDelayMinutes > 0 && !rec.cancelled
+				&& (rec.delayMin === null || rec.delayMin < minDelayMinutes)) continue;
+			// Keep every row that survived the delay filter: the feed has no
+			// absolute times, so no time window can be applied here.
 			out.push(rec);
 		}
 	}

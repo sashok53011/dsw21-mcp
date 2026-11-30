@@ -3,8 +3,10 @@
 
 import assert from 'node:assert/strict';
 import {parseCsvLine, forEachCsvRow} from '../src/gtfs/csv.js';
-import {resolveGtfsStop} from '../src/tools/gtfs-rt.js';
+import {resolveGtfsStop, byImportance} from '../src/tools/gtfs-rt.js';
 import {haversine, nearestStops} from '../src/nearby.js';
+import {TtlCache} from '../src/cache.js';
+import {withRetries} from '../src/gtfs/zip.js';
 
 // --- parseCsvLine -----------------------------------------------------------
 assert.deepEqual(parseCsvLine('a,b,c'), ['a', 'b', 'c']);
@@ -106,5 +108,75 @@ assert.ok(wide[1].distance > 10000);
 // limit works.
 assert.equal(nearestStops(stopsIndex, 51.5171, 7.4609, {radius: 20000, limit: 1}).length, 1);
 console.log('nearestStops ✓');
+
+// --- byImportance (cancellations first, then biggest delay) ------------------
+const delayRows = [
+	{delayMin: 2, cancelled: undefined},
+	{delayMin: null, cancelled: true},
+	{delayMin: 10, cancelled: undefined},
+	{delayMin: null, cancelled: undefined},
+	{delayMin: 0, cancelled: undefined},
+];
+const sorted = [...delayRows].sort(byImportance);
+assert.equal(sorted[0].cancelled, true, 'cancellations must sort first');
+assert.deepEqual(sorted.slice(1).map(r => r.delayMin), [10, 2, 0, null], 'then delay desc, unknown delay last');
+console.log('byImportance ✓');
+
+// --- TtlCache ----------------------------------------------------------------
+const cache = new TtlCache();
+// Concurrent misses on the same key collapse into ONE upstream call.
+let upstreamCalls = 0;
+const slowUpstream = async () => {
+	upstreamCalls++;
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	return 'value';
+};
+const [a, b, c] = await Promise.all([
+	cache.wrap('same-key', 1000, slowUpstream),
+	cache.wrap('same-key', 1000, slowUpstream),
+	cache.wrap('same-key', 1000, slowUpstream),
+]);
+assert.deepEqual([a, b, c], ['value', 'value', 'value']);
+assert.equal(upstreamCalls, 1, `expected 1 upstream call, got ${upstreamCalls}`);
+console.log('TtlCache concurrent dedup ✓');
+
+// Expired entries are dropped; failures are not cached.
+cache.set('short-lived', 1, 20);
+assert.equal(cache.get('short-lived'), 1);
+await new Promise((resolve) => setTimeout(resolve, 40));
+assert.equal(cache.get('short-lived'), undefined, 'expired entry must be dropped');
+let failed = 0;
+const boom = async () => { failed++; throw new Error('upstream down'); };
+await assert.rejects(() => cache.wrap('failing', 1000, boom), /upstream down/);
+await assert.rejects(() => cache.wrap('failing', 1000, boom), /upstream down/);
+assert.equal(failed, 2, 'failed calls must not be memoized');
+console.log('TtlCache TTL + failure passthrough ✓');
+
+// --- withRetries (anti-bot 403 handling) -------------------------------------
+// Succeeds on the third attempt: transient failures must be retried.
+let attempts = 0;
+const flaky = async () => {
+	attempts++;
+	if (attempts < 3) {
+		const err = new Error('range fetch failed: HTTP 403');
+		throw err;
+	}
+	return 'ok';
+};
+assert.equal(await withRetries(flaky), 'ok');
+assert.equal(attempts, 3);
+console.log('withRetries retries transient errors ✓');
+
+// A non-retryable error must abort immediately instead of burning the budget.
+let hardAttempts = 0;
+const hardFail = async () => {
+	hardAttempts++;
+	const err = new Error('bad request');
+	err.nonRetryable = true;
+	throw err;
+};
+await assert.rejects(() => withRetries(hardFail), /bad request/);
+assert.equal(hardAttempts, 1, 'non-retryable errors must not be retried');
+console.log('withRetries honours nonRetryable ✓');
 
 console.log('\nall GTFS-RT unit tests passed ✓');

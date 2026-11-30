@@ -10,13 +10,13 @@ import {z} from 'zod';
 import {bilingual, t, resolveLanguage} from '../i18n.js';
 import {berlinIso} from '../time.js';
 import {TtlCache} from '../cache.js';
+import {userAgent} from '../version.js';
 
 const MOTIS_API = process.env.TRANSITOUS_URL || 'https://api.transitous.org/api';
 
 // Transitous rejects generic/absent User-Agents (403, usage policy) — every
 // request must identify the client.
-const userAgent = process.env.DB_USER_AGENT
-	|| 'dsw21-mcp/0.6.0 (+https://github.com/sashok53011/dsw21-mcp)';
+const motisAgent = userAgent();
 
 const cache = new TtlCache();
 const GEOCODE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -30,7 +30,7 @@ const motisGet = async (path, params) => {
 	}
 	const res = await fetch(url, {
 		signal: AbortSignal.timeout(45_000),
-		headers: {'user-agent': userAgent},
+		headers: {'user-agent': motisAgent},
 	});
 	if (!res.ok) {
 		const body = await res.text().catch(() => '');

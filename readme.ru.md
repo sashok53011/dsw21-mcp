@@ -418,7 +418,7 @@ node /home/user/dsw21-mcp/src/index.js
 | `DB_LANG` | `en` | Язык вывода по умолчанию (`en`/`de`), если в вызове нет `language`. (Имя сохранено ради обратной совместимости; к Deutsche Bahn отношения не имеет.) |
 | `DB_USER_AGENT` | *(не задана)* | Необязательный User-Agent для запросов к gtfs.de — вежливый способ идентифицировать своё развертывание. |
 | `GTFS_RT_FEED_URL` | `https://realtime.gtfs.de/realtime-free.pb` | GTFS-RT поток, который используют все инструменты. |
-| `GTFS_INDEX_DIR` | `./.gtfs-index` | Каталог кэша статического GTFS-индекса и сохранённой GPS-позиции (`location.json`). |
+| `GTFS_INDEX_DIR` | `./.gtfs-index` | Каталог кэша статического GTFS-индекса. |
 | `TRANSITOUS_URL` | `https://api.transitous.org/api` | Базовый URL инстанса MOTIS для `plan_journey` / `trip_status` / `stop_departures` (пути содержат версию API, например `/v6/plan`). |
 | `MCP_HTTP_PORT` | `8003` | Порт HTTP-режима (`npm run start:http`; `0` — назначает ОС). |
 | `MCP_HTTP_HOST` | `127.0.0.1` | Адрес привязки HTTP-режима. |
@@ -442,13 +442,12 @@ node /home/user/dsw21-mcp/src/index.js
 | Арг | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `stop` | string | `"Dortmund Hbf"` | Имя остановки Дортмунда или числовой GTFS-ID. |
-| `minutes` | int 5–180 | `60` | Окно времени от текущего момента. |
 | `language` | `"en"`/`"de"` | `DB_LANG` | Язык слов статуса. |
 
 **Вызов**
 
 ```json
-{"name": "dsw21_delays", "arguments": {"stop": "Dortmund Hbf", "minutes": 90, "language": "de"}}
+{"name": "dsw21_delays", "arguments": {"stop": "Dortmund Hbf", "language": "de"}}
 ```
 
 **Ответ (реальный)**
@@ -465,22 +464,16 @@ node /home/user/dsw21-mcp/src/index.js
     {
       "stopId": "547755", "stopName": "Dortmund Hbf", "tripId": "694037",
       "line": "400", "headsign": null,
-      "scheduled": "2026-10-19T12:45:35.000+02:00",
-      "expected":  "2026-10-19T12:46:10.000+02:00",
       "delayMin": 1, "status": "Verspätung"
     },
     {
       "stopId": "343399", "stopName": "Dortmund Hbf", "tripId": "584030",
       "line": "412", "headsign": null,
-      "scheduled": "2026-10-19T12:55:34.000+02:00",
-      "expected":  "2026-10-19T12:58:08.000+02:00",
       "delayMin": 3, "status": "Verspätung"
     },
     {
       "stopId": "462694", "stopName": "Dortmund Hbf", "tripId": "1601850",
       "line": "U45", "headsign": null,
-      "scheduled": "2026-10-19T12:56:05.000+02:00",
-      "expected":  "2026-10-19T12:57:34.000+02:00",
       "delayMin": 1, "status": "Verspätung"
     }
   ]
@@ -491,11 +484,13 @@ node /home/user/dsw21-mcp/src/index.js
 
 ```json
 {"name": "dsw21_delays", "arguments": {"stop": "Dortmund Reinoldikirche", "language": "en"}}
-{"name": "dsw21_delays", "arguments": {"stop": "Dortmund Hörde Bf", "minutes": 30}}
+{"name": "dsw21_delays", "arguments": {"stop": "Dortmund Hörde Bf"}}
 {"name": "dsw21_delays", "arguments": {"stop": "334656"}}
 ```
 
 > `headsign` (направление) намеренно `null`: расписание gtfs.de для местного транспорта не содержит `trip_headsign`. **Номер линии** берётся из `routes.txt`.
+>
+> **Только задержки — без абсолютного времени.** Бесплатный поток gtfs.de отдаёт лишь `delay` в секундах на остановку и *никаких* абсолютных меток времени (замерено: `time = 0` у 100 % событий). Поэтому в записях есть только `delayMin` + `status` — полей `scheduled`/`expected` нет, как нет и аргумента времени (прежний параметр `minutes` молча игнорировал своё значение и удалён). Отмены показываются всегда, независимо от `minDelay`.
 
 ### 4.2 `gtfs_rt_delays` — задержки DSW21 на любой остановке
 
@@ -506,17 +501,18 @@ node /home/user/dsw21-mcp/src/index.js
 | Арг | Тип | По умолчанию | Описание |
 |---|---|---|---|
 | `stop` | string **обязательный** | – | Имя остановки или числовой GTFS-ID. |
-| `minutes` | int 5–180 | `60` | Окно времени от текущего момента. |
-| `minDelay` | int 0–60 | `1` | Только записи с задержкой ≥ этой; `0` — показать всё. |
+| `minDelay` | int 0–60 | `1` | Только записи с задержкой ≥ этой; `0` — показать всё. Отмены показываются всегда. |
 | `limit` | int 1–200 | `50` | Максимум результатов. |
 | `language` | `"en"`/`"de"` | `DB_LANG` | Язык слов статуса. |
+
+Аргумента времени нет: бесплатный фид содержит только задержки (см. 4.1), поэтому результаты отсортированы — **сначала отмены, затем большие задержки**.
 
 **Вызовы**
 
 ```json
-{"name": "gtfs_rt_delays", "arguments": {"stop": "Dortmund Hbf", "minutes": 60, "minDelay": 0, "language": "en"}}
+{"name": "gtfs_rt_delays", "arguments": {"stop": "Dortmund Hbf", "minDelay": 0, "language": "en"}}
 {"name": "gtfs_rt_delays", "arguments": {"stop": "199571", "limit": 5}}
-{"name": "gtfs_rt_delays", "arguments": {"stop": "Dortmund Kreuzstraße", "minDelay": 3, "minutes": 30}}
+{"name": "gtfs_rt_delays", "arguments": {"stop": "Dortmund Kreuzstraße", "minDelay": 3}}
 ```
 
 **Формат ответа**
@@ -756,13 +752,13 @@ node /home/user/dsw21-mcp/src/index.js
 
 | Вопрос пользователя | Вызов инструмента |
 |---|---|
-| *«Трамвай в Дортмунде сейчас опаздывает?»* | `dsw21_delays {"stop": "Dortmund Hbf", "minutes": 30}` |
-| *«Насколько опаздывает U45 от Reinoldikirche?»* | `dsw21_delays {"stop": "Dortmund Reinoldikirche", "minutes": 30}` |
+| *«Трамвай в Дортмунде сейчас опаздывает?»* | `dsw21_delays {"stop": "Dortmund Hbf"}` |
+| *«Насколько опаздывает U45 от Reinoldikirche?»* | `dsw21_delays {"stop": "Dortmund Reinoldikirche"}` |
 | *«Сегодня есть сбои на DSW21?»* | `gtfs_rt_alerts {"limit": 10}` |
-| *«Все опаздывающие отправления Dortmund Hbf в ближайшие 2 ч»* | `gtfs_rt_delays {"stop": "Dortmund Hbf", "minutes": 120, "minDelay": 1}` |
+| *«Все опаздывающие отправления Dortmund Hbf»* | `gtfs_rt_delays {"stop": "Dortmund Hbf", "minDelay": 1}` |
 | *«Есть ли задержки на Dortmund Kreuzstraße?»* | `gtfs_rt_delays {"stop": "Dortmund Kreuzstraße", "minDelay": 1}` |
 | *«Как добраться до аэропорта?»* | `plan_journey {"to": "Dortmund Flughafen"}` — начало = текущая позиция |
-| *«Какая остановка рядом со мной?»* | `nearby_stops {}` → `stopId` в `dsw21_delays` |
+| *«Какая остановка рядом со мной?»* | `nearby_stops {"latitude": …, "longitude": …}` (координаты из вашего инструмента геолокации) → `stopId` в `dsw21_delays` |
 | *«Поезд в Кёльн в 17:00 — построй маршрут, чтобы успеть»* | `plan_journey {"to": "Köln Hbf", "time": "…T17:00:00+02:00", "arriveBy": true}` |
 | *«Насколько опаздывает моя U41 и где задержка догонит?»* | `stop_departures {"stop": "Dortmund Hbf", "limit": 5}` → `trip_status {"tripId": "…"}` |
 | *«Когда следующий ICE во Франкфурт?»* | `stop_departures {"stop": "Frankfurt (M) Hbf", "modes": ["HIGHSPEED_RAIL"]}` или то же для станции отправления |

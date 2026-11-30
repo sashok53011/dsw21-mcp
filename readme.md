@@ -446,13 +446,12 @@ Best starting point for Dortmund. Defaults to *Dortmund Hbf*; resolves the stati
 | Arg | Type | Default | Description |
 |---|---|---|---|
 | `stop` | string | `"Dortmund Hbf"` | Dortmund stop name or numeric GTFS id. |
-| `minutes` | int 5–180 | `60` | Time window from now. |
 | `language` | `"en"`/`"de"` | `DB_LANG` | Status word language. |
 
 **Call**
 
 ```json
-{"name": "dsw21_delays", "arguments": {"stop": "Dortmund Hbf", "minutes": 90, "language": "de"}}
+{"name": "dsw21_delays", "arguments": {"stop": "Dortmund Hbf", "language": "de"}}
 ```
 
 **Response (real)**
@@ -469,22 +468,16 @@ Best starting point for Dortmund. Defaults to *Dortmund Hbf*; resolves the stati
     {
       "stopId": "547755", "stopName": "Dortmund Hbf", "tripId": "694037",
       "line": "400", "headsign": null,
-      "scheduled": "2026-10-19T12:45:35.000+02:00",
-      "expected":  "2026-10-19T12:46:10.000+02:00",
       "delayMin": 1, "status": "Verspätung"
     },
     {
       "stopId": "343399", "stopName": "Dortmund Hbf", "tripId": "584030",
       "line": "412", "headsign": null,
-      "scheduled": "2026-10-19T12:55:34.000+02:00",
-      "expected":  "2026-10-19T12:58:08.000+02:00",
       "delayMin": 3, "status": "Verspätung"
     },
     {
       "stopId": "462694", "stopName": "Dortmund Hbf", "tripId": "1601850",
       "line": "U45", "headsign": null,
-      "scheduled": "2026-10-19T12:56:05.000+02:00",
-      "expected":  "2026-10-19T12:57:34.000+02:00",
       "delayMin": 1, "status": "Verspätung"
     }
   ]
@@ -495,11 +488,13 @@ More calls:
 
 ```json
 {"name": "dsw21_delays", "arguments": {"stop": "Dortmund Reinoldikirche", "language": "en"}}
-{"name": "dsw21_delays", "arguments": {"stop": "Dortmund Hörde Bf", "minutes": 30}}
+{"name": "dsw21_delays", "arguments": {"stop": "Dortmund Hörde Bf"}}
 {"name": "dsw21_delays", "arguments": {"stop": "334656"}}
 ```
 
 > `headsign` (direction) is `null` by design: the gtfs.de local-transit schedule ships no `trip_headsign`. The **line number** comes from `routes.txt`.
+>
+> **Delays only — no absolute times.** The free gtfs.de realtime stream publishes a `delay` in seconds per stop and *no* absolute timestamps (measured: `time = 0` on 100 % of events). So records carry `delayMin` + `status` only — there are no `scheduled`/`expected` fields and no time-window argument (an earlier `minutes` parameter silently ignored its input and has been removed). Cancellations are always included, whatever `minDelay` is.
 
 ### 4.2 `gtfs_rt_delays` — DSW21 delays at any stop
 
@@ -510,17 +505,18 @@ Realtime delays for **DSW21 vehicles** (tram/bus/U-Bahn) at a stop of your choic
 | Arg | Type | Default | Description |
 |---|---|---|---|
 | `stop` | string **required** | – | Stop name or numeric GTFS id. |
-| `minutes` | int 5–180 | `60` | Time window from now. |
-| `minDelay` | int 0–60 | `1` | Only entries with ≥ this delay; `0` = show everything. |
+| `minDelay` | int 0–60 | `1` | Only entries with ≥ this delay; `0` = show everything. Cancellations are always included. |
 | `limit` | int 1–200 | `50` | Max results. |
 | `language` | `"en"`/`"de"` | `DB_LANG` | Status word language. |
+
+No time-window argument: the free feed carries delays only (see 4.1), so results are sorted **cancellations first, then largest delay**.
 
 **Calls**
 
 ```json
-{"name": "gtfs_rt_delays", "arguments": {"stop": "Dortmund Hbf", "minutes": 60, "minDelay": 0, "language": "en"}}
+{"name": "gtfs_rt_delays", "arguments": {"stop": "Dortmund Hbf", "minDelay": 0, "language": "en"}}
 {"name": "gtfs_rt_delays", "arguments": {"stop": "199571", "limit": 5}}
-{"name": "gtfs_rt_delays", "arguments": {"stop": "Dortmund Kreuzstraße", "minDelay": 3, "minutes": 30}}
+{"name": "gtfs_rt_delays", "arguments": {"stop": "Dortmund Kreuzstraße", "minDelay": 3}}
 ```
 
 **Response shape**
@@ -764,13 +760,13 @@ Next departures at **any stop in Germany** with realtime (Transitous/MOTIS) — 
 
 | User question | Tool call |
 |---|---|
-| *"Is the Dortmund tram delayed right now?"* | `dsw21_delays {"stop": "Dortmund Hbf", "minutes": 30}` |
-| *"How late is the U45 from Reinoldikirche?"* | `dsw21_delays {"stop": "Dortmund Reinoldikirche", "minutes": 30}` |
+| *"Is the Dortmund tram delayed right now?"* | `dsw21_delays {"stop": "Dortmund Hbf"}` |
+| *"How late is the U45 from Reinoldikirche?"* | `dsw21_delays {"stop": "Dortmund Reinoldikirche"}` |
 | *"Any disruptions on DSW21 today?"* | `gtfs_rt_alerts {"limit": 10}` |
-| *"All delayed departures at Dortmund Hbf in the next 2 h"* | `gtfs_rt_delays {"stop": "Dortmund Hbf", "minutes": 120, "minDelay": 1}` |
+| *"All delayed departures at Dortmund Hbf"* | `gtfs_rt_delays {"stop": "Dortmund Hbf", "minDelay": 1}` |
 | *"Is anything delayed at Dortmund Kreuzstraße?"* | `gtfs_rt_delays {"stop": "Dortmund Kreuzstraße", "minDelay": 1}` |
 | *"How do I get to the airport?"* | `plan_journey {"to": "Dortmund Flughafen"}` — origin = current location |
-| *"Which stop is near me?"* | `nearby_stops {}` → feed `stopId` into `dsw21_delays` |
+| *"Which stop is near me?"* | `nearby_stops {"latitude": …, "longitude": …}` (coords from your location tool) → feed `stopId` into `dsw21_delays` |
 | *"The train to Köln leaves at 17:00 — plan so I arrive by then"* | `plan_journey {"to": "Köln Hbf", "time": "…T17:00:00+02:00", "arriveBy": true}` |
 | *"How late is my U41 and where will the delay hit?"* | `stop_departures {"stop": "Dortmund Hbf", "limit": 5}` → `trip_status {"tripId": "…"}` |
 | *"When does the next ICE leave for Frankfurt?"* | `stop_departures {"stop": "Frankfurt (M) Hbf", "modes": ["HIGHSPEED_RAIL"]}` or the same for the origin station |

@@ -3,6 +3,7 @@
 // place so both transports always expose the same three tools.
 
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
+import {version} from './version.js';
 import {registerGtfsRtTools} from './tools/gtfs-rt.js';
 import {registerLocationTools} from './tools/location.js';
 import {registerJourneyTools} from './tools/journey.js';
@@ -13,7 +14,7 @@ import {registerJourneyTools} from './tools/journey.js';
 const createMcpServer = () => {
 	const server = new McpServer({
 		name: 'dsw21-mcp',
-		version: '0.6.0',
+		version,
 	});
 
 	registerGtfsRtTools(server);

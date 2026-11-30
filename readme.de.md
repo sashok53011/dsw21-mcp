@@ -422,7 +422,7 @@ Das Handy braucht keine lokale Laufzeit — alles läuft auf dem Server. Der ers
 | `DB_LANG` | `en` | Standard-Ausgabesprache (`en`/`de`), wenn `language` fehlt. (Name aus Kompatibilitätsgründen beibehalten; keine Deutsche-Bahn-Beteiligung.) |
 | `DB_USER_AGENT` | *(unset)* | Optionaler User-Agent für Anfragen an gtfs.de — eine höfliche Art, Ihre Installation zu identifizieren. |
 | `GTFS_RT_FEED_URL` | `https://realtime.gtfs.de/realtime-free.pb` | GTFS-RT-Stream, den alle Tools nutzen. |
-| `GTFS_INDEX_DIR` | `./.gtfs-index` | Cache-Verzeichnis für den statischen GTFS-Index und die gespeicherte GPS-Position (`location.json`). |
+| `GTFS_INDEX_DIR` | `./.gtfs-index` | Cache-Verzeichnis für den statischen GTFS-Index. |
 | `TRANSITOUS_URL` | `https://api.transitous.org/api` | Basis-URL der MOTIS-Instanz für `plan_journey` / `trip_status` / `stop_departures` (Pfade enthalten die API-Version, z. B. `/v6/plan`). |
 | `MCP_HTTP_PORT` | `8003` | Laufport des HTTP-Modus (`npm run start:http`; `0` = vom OS zugewiesen). |
 | `MCP_HTTP_HOST` | `127.0.0.1` | Bind-Adresse des HTTP-Modus. |
@@ -446,13 +446,12 @@ Bester Einstieg für Dortmund. Standard ist *Dortmund Hbf*; die Haltestelle wird
 | Arg | Typ | Standard | Beschreibung |
 |---|---|---|---|
 | `stop` | string | `"Dortmund Hbf"` | Dortmunder Haltestellenname oder numerische GTFS-ID. |
-| `minutes` | int 5–180 | `60` | Zeitfenster ab jetzt. |
 | `language` | `"en"`/`"de"` | `DB_LANG` | Sprache der Statuswörter. |
 
 **Aufruf**
 
 ```json
-{"name": "dsw21_delays", "arguments": {"stop": "Dortmund Hbf", "minutes": 90, "language": "de"}}
+{"name": "dsw21_delays", "arguments": {"stop": "Dortmund Hbf", "language": "de"}}
 ```
 
 **Antwort (echt)**
@@ -469,22 +468,16 @@ Bester Einstieg für Dortmund. Standard ist *Dortmund Hbf*; die Haltestelle wird
     {
       "stopId": "547755", "stopName": "Dortmund Hbf", "tripId": "694037",
       "line": "400", "headsign": null,
-      "scheduled": "2026-10-19T12:45:35.000+02:00",
-      "expected":  "2026-10-19T12:46:10.000+02:00",
       "delayMin": 1, "status": "Verspätung"
     },
     {
       "stopId": "343399", "stopName": "Dortmund Hbf", "tripId": "584030",
       "line": "412", "headsign": null,
-      "scheduled": "2026-10-19T12:55:34.000+02:00",
-      "expected":  "2026-10-19T12:58:08.000+02:00",
       "delayMin": 3, "status": "Verspätung"
     },
     {
       "stopId": "462694", "stopName": "Dortmund Hbf", "tripId": "1601850",
       "line": "U45", "headsign": null,
-      "scheduled": "2026-10-19T12:56:05.000+02:00",
-      "expected":  "2026-10-19T12:57:34.000+02:00",
       "delayMin": 1, "status": "Verspätung"
     }
   ]
@@ -495,11 +488,13 @@ Weitere Aufrufe:
 
 ```json
 {"name": "dsw21_delays", "arguments": {"stop": "Dortmund Reinoldikirche", "language": "en"}}
-{"name": "dsw21_delays", "arguments": {"stop": "Dortmund Hörde Bf", "minutes": 30}}
+{"name": "dsw21_delays", "arguments": {"stop": "Dortmund Hörde Bf"}}
 {"name": "dsw21_delays", "arguments": {"stop": "334656"}}
 ```
 
 > `headsign` (Richtung) ist per Design `null`: der gtfs.de-Nahverkehrsplan liefert kein `trip_headsign`. Die **Liniennummer** kommt aus `routes.txt`.
+>
+> **Nur Verspätungen — keine absoluten Zeiten.** Der kostenlose gtfs.de-Echtzeit-Stream liefert pro Haltestelle nur eine `delay` in Sekunden und *keine* absoluten Zeitstempel (gemessen: `time = 0` bei 100 % der Ereignisse). Einträge enthalten daher nur `delayMin` + `status` — es gibt weder `scheduled`/`expected` noch ein Zeitfenster-Argument (der frühere Parameter `minutes` ignorierte seine Eingabe stillschweigend und wurde entfernt). Ausfälle werden unabhängig von `minDelay` immer angezeigt.
 
 ### 4.2 `gtfs_rt_delays` — DSW21-Verspätungen an jeder Haltestelle
 
@@ -510,17 +505,18 @@ Echtzeit-Verspätungen für **DSW21-Fahrzeuge** (Straßenbahn/Bus/U-Bahn) an ein
 | Arg | Typ | Standard | Beschreibung |
 |---|---|---|---|
 | `stop` | string **erforderlich** | – | Haltestellenname oder numerische GTFS-ID. |
-| `minutes` | int 5–180 | `60` | Zeitfenster ab jetzt. |
-| `minDelay` | int 0–60 | `1` | Nur Einträge mit ≥ dieser Verspätung; `0` = alles anzeigen. |
+| `minDelay` | int 0–60 | `1` | Nur Einträge mit ≥ dieser Verspätung; `0` = alles anzeigen. Ausfälle werden immer angezeigt. |
 | `limit` | int 1–200 | `50` | Maximale Ergebnisse. |
 | `language` | `"en"`/`"de"` | `DB_LANG` | Sprache der Statuswörter. |
+
+Kein Zeitfenster-Argument: der kostenlose Feed enthält nur Verspätungen (siehe 4.1), daher ist die Sortierung **Ausfälle zuerst, dann größte Verspätung**.
 
 **Aufrufe**
 
 ```json
-{"name": "gtfs_rt_delays", "arguments": {"stop": "Dortmund Hbf", "minutes": 60, "minDelay": 0, "language": "en"}}
+{"name": "gtfs_rt_delays", "arguments": {"stop": "Dortmund Hbf", "minDelay": 0, "language": "en"}}
 {"name": "gtfs_rt_delays", "arguments": {"stop": "199571", "limit": 5}}
-{"name": "gtfs_rt_delays", "arguments": {"stop": "Dortmund Kreuzstraße", "minDelay": 3, "minutes": 30}}
+{"name": "gtfs_rt_delays", "arguments": {"stop": "Dortmund Kreuzstraße", "minDelay": 3}}
 ```
 
 **Antwortformat**
@@ -760,13 +756,13 @@ Nächste Abfahrten an **jeder Haltestelle in Deutschland** mit Echtzeit (Transit
 
 | Nutzerfrage | Tool-Aufruf |
 |---|---|
-| *„Ist die Dortmunder Straßenbahn gerade verspätet?"* | `dsw21_delays {"stop": "Dortmund Hbf", "minutes": 30}` |
-| *„Wie spät ist die U45 ab Reinoldikirche?"* | `dsw21_delays {"stop": "Dortmund Reinoldikirche", "minutes": 30}` |
+| *„Ist die Dortmunder Straßenbahn gerade verspätet?"* | `dsw21_delays {"stop": "Dortmund Hbf"}` |
+| *„Wie spät ist die U45 ab Reinoldikirche?"* | `dsw21_delays {"stop": "Dortmund Reinoldikirche"}` |
 | *„Gibt es heute Störungen auf DSW21?"* | `gtfs_rt_alerts {"limit": 10}` |
-| *„Alle verspäteten Abfahrten in Dortmund Hbf in den nächsten 2 h"* | `gtfs_rt_delays {"stop": "Dortmund Hbf", "minutes": 120, "minDelay": 1}` |
+| *„Alle verspäteten Abfahrten in Dortmund Hbf"* | `gtfs_rt_delays {"stop": "Dortmund Hbf", "minDelay": 1}` |
 | *„Hat Dortmund Kreuzstraße Verspätung?"* | `gtfs_rt_delays {"stop": "Dortmund Kreuzstraße", "minDelay": 1}` |
 | *„Wie komme ich zum Flughafen?"* | `plan_journey {"to": "Dortmund Flughafen"}` — Start = aktuelle Position |
-| *„Welche Haltestelle ist nah?"* | `nearby_stops {}` → `stopId` an `dsw21_delays` weitergeben |
+| *„Welche Haltestelle ist nah?"* | `nearby_stops {"latitude": …, "longitude": …}` (Koordinaten aus dem Standort-Tool) → `stopId` an `dsw21_delays` weitergeben |
 | *„Zug nach Köln fährt 17:00 — plant so, dass ich pünktlich ankomme"* | `plan_journey {"to": "Köln Hbf", "time": "…T17:00:00+02:00", "arriveBy": true}` |
 | *„Wie spät ist meine U41 und wo schlägt die Verspätung durch?"* | `stop_departures {"stop": "Dortmund Hbf", "limit": 5}` → `trip_status {"tripId": "…"}` |
 | *„Wann fährt der nächste ICE nach Frankfurt?"* | `stop_departures {"stop": "Frankfurt (M) Hbf", "modes": ["HIGHSPEED_RAIL"]}` oder dasselbe für den Startbahnhof |

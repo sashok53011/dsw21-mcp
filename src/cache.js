@@ -6,6 +6,10 @@
 class TtlCache {
 	constructor() {
 		this.store = new Map();
+		// key -> in-flight promise: collapses concurrent misses on the same
+		// key into a single upstream call (several MCP clients can ask for the
+		// same GTFS-RT feed at once, and upstreams throttle bursts).
+		this.pending = new Map();
 	}
 
 	get(key) {
@@ -34,9 +38,20 @@ class TtlCache {
 	async wrap(key, ttlMs, fn) {
 		const cached = this.get(key);
 		if (cached !== undefined) return cached;
-		const value = await fn();
-		// Do not cache failed/empty upstream responses as permanent hits.
-		return this.set(key, value, ttlMs);
+		const inFlight = this.pending.get(key);
+		if (inFlight) return inFlight;
+
+		const promise = (async () => {
+			try {
+				const value = await fn();
+				// Do not cache failed/empty upstream responses as permanent hits.
+				return this.set(key, value, ttlMs);
+			} finally {
+				this.pending.delete(key);
+			}
+		})();
+		this.pending.set(key, promise);
+		return promise;
 	}
 }
 

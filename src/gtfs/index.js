@@ -10,7 +10,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {listZipEntries, readZipEntryText} from './zip.js';
+import {listZipEntries, readZipEntryText, withRetries, retryable, UA} from './zip.js';
 import {forEachCsvRow} from './csv.js';
 
 const DEFAULT_ZIP_URL = 'https://download.gtfs.de/germany/nv_free/latest.zip';
@@ -43,8 +43,21 @@ const parseAgencyId = (text, agencyPattern) => {
 };
 
 const buildIndex = async ({zipUrl = DEFAULT_ZIP_URL, agencyPattern = 'DSW21|Dortmunder'} = {}) => {
-	const res = await fetch(zipUrl, {method: 'HEAD', signal: AbortSignal.timeout(30_000)});
-	if (!res.ok) throw new Error(`GTFS archive HEAD failed: HTTP ${res.status}`);
+	// Same anti-bot as the Range requests below: one plain 403 on this HEAD
+	// used to abort the whole build before a single entry was read.
+	const res = await withRetries(async () => {
+		const r = await fetch(zipUrl, {
+			method: 'HEAD',
+			headers: {'user-agent': UA},
+			signal: AbortSignal.timeout(30_000),
+		});
+		if (!r.ok) {
+			const err = new Error(`GTFS archive HEAD failed: HTTP ${r.status}`);
+			if (!retryable(r.status)) err.nonRetryable = true;
+			throw err;
+		}
+		return r;
+	});
 	const contentLength = parseInt(res.headers.get('content-length'), 10);
 	if (!contentLength) throw new Error('GTFS archive: missing content-length');
 

@@ -32,8 +32,7 @@ const nearbyStopsTool = (server) => {
 			language: languageField,
 		},
 		async ({latitude, longitude, radius, limit, language}) => {
-			const lang = language || 'en';
-			const tt = t(lang);
+			const lang = resolveLanguage(language);
 			try {
 				let index;
 				try {

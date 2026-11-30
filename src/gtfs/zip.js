@@ -11,21 +11,67 @@
 // and Range-fetch + raw-inflate each entry's compressed payload.
 
 import {inflateRawSync} from 'node:zlib';
+import {userAgent} from '../version.js';
 
 const EOCD_SIG = 0x06054b50;
 const CEN_SIG = 0x02014b50;
 const LOC_SIG = 0x04034b50;
 
-const rangeFetch = async (url, start, end) => {
-	const res = await fetch(url, {
-		headers: {Range: `bytes=${start}-${end}`},
-		signal: AbortSignal.timeout(120_000),
-	});
-	if (res.status !== 206 && res.status !== 200) {
-		throw new Error(`range fetch failed: HTTP ${res.status} for ${url} [${start}-${end}]`);
+// download.gtfs.de sits behind an anti-bot that answers 403 for a growing
+// share of requests the faster they follow each other (measured: ~40% of
+// HEADs, almost all Range requests inside one burst). One 403 used to kill
+// the whole index build, which is why the GTFS tools intermittently answered
+// "Could not build/load the static GTFS index" once a day (index TTL 24 h)
+// or after every restart. Retry with jittered backoff instead.
+const FETCH_RETRIES = 5;
+const RETRY_DELAYS_MS = [250, 750, 1500, 3000];
+
+const UA = userAgent();
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const retryable = (status) => status === 403 || status === 429 || status >= 500;
+
+// Runs `fn` up to FETCH_RETRIES times with jittered exponential backoff.
+// `fn` should throw (or resolve to a falsy retryable marker) on failure.
+const withRetries = async (fn) => {
+	let lastErr;
+	for (let attempt = 0; attempt < FETCH_RETRIES; attempt++) {
+		if (attempt > 0) {
+			// Full jitter: spreads retries over the backoff window so parallel
+			// or repeated builds do not re-trigger the anti-bot at once.
+			const base = RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)];
+			await sleep(Math.round(base / 2 + Math.random() * base));
+		}
+		try {
+			return await fn();
+		} catch (err) {
+			lastErr = err;
+			if (err && err.nonRetryable) throw err;
+		}
 	}
-	return Buffer.from(await res.arrayBuffer());
+	throw lastErr;
 };
+
+const rangeFetch = async (url, start, end) => withRetries(async () => {
+	let res;
+	try {
+		res = await fetch(url, {
+			headers: {Range: `bytes=${start}-${end}`, 'user-agent': UA},
+			signal: AbortSignal.timeout(120_000),
+		});
+	} catch (err) {
+		throw err; // network error / timeout — worth retrying
+	}
+	if (res.status === 206 || res.status === 200) {
+		return Buffer.from(await res.arrayBuffer());
+	}
+	// Read the body so the connection can be reused, then retry if 403/429/5xx.
+	await res.arrayBuffer().catch(() => {});
+	const err = new Error(`range fetch failed: HTTP ${res.status} for ${url} [${start}-${end}]`);
+	if (!retryable(res.status)) err.nonRetryable = true;
+	throw err;
+});
 
 // List {name, compressedSize, uncompressedSize, localHeaderOffset} for every
 // entry in the archive.
@@ -87,4 +133,7 @@ export {
 	listZipEntries,
 	readZipEntryText,
 	rangeFetch,
+	withRetries,
+	retryable,
+	UA,
 };
